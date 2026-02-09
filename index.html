@@ -816,4 +816,392 @@
             <div class="input-group">
               <label
                 class="input-label"
-                style="opacity
+                style="opacity: 0; pointer-events: none"
+              >
+                Spacer
+              </label>
+              <button class="btn-generate" id="generate-btn">
+                <i class="fas fa-bolt"></i>
+                Generate Short URL
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <div class="info-box">
+        <h3 class="info-title">
+          <i class="fas fa-info-circle"></i>
+          How It Works
+        </h3>
+        <p class="info-text">
+          Enter any valid URL and optionally add a custom suffix (min. 2
+          characters). If no suffix is provided, a random 5-character code will
+          be generated automatically. Results are cached locally for faster
+          access.
+        </p>
+      </div>
+
+      <footer>
+        <p>© 2026 ShortURL Generator</p>
+      </footer>
+    </div>
+
+    <div class="loading-overlay" id="loading-overlay">
+      <div class="loading-content">
+        <div class="spinner"></div>
+        <p class="loading-text">Generating your short URL...</p>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="result-modal">
+      <div class="modal">
+        <button class="btn-close" id="close-modal">
+          <i class="fas fa-times"></i>
+        </button>
+
+        <div class="modal-header">
+          <h2 class="modal-title">
+            <i class="fas fa-check-circle"></i>
+            Short URL Generated
+          </h2>
+        </div>
+
+        <div class="modal-body">
+          <div id="cache-badge-container"></div>
+
+          <div class="result-url-display">
+            <div class="result-url-label">Your Short URL</div>
+            <div class="result-url-text" id="short-url"></div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-card">
+              <div class="stat-label">Response</div>
+              <div class="stat-value" id="response-time">0ms</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Status</div>
+              <div class="stat-value" id="status-code">200</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Source</div>
+              <div class="stat-value" id="creator" style="font-size: 0.75rem">
+                Server
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button class="btn-modal btn-copy" id="copy-btn">
+              <i class="far fa-copy"></i>
+              Copy URL
+            </button>
+            <button class="btn-modal btn-new" id="new-btn">
+              <i class="fas fa-plus"></i>
+              Create New
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast">
+      <i class="fas fa-check-circle"></i>
+      <span class="toast-message" id="toast-message"></span>
+    </div>
+
+    <script>
+      document.addEventListener("DOMContentLoaded", function () {
+        const urlInput = document.getElementById("url-input");
+        const suffixInput = document.getElementById("suffix-input");
+        const generateBtn = document.getElementById("generate-btn");
+        const loadingOverlay = document.getElementById("loading-overlay");
+        const resultModal = document.getElementById("result-modal");
+        const shortUrlEl = document.getElementById("short-url");
+        const copyBtn = document.getElementById("copy-btn");
+        const newBtn = document.getElementById("new-btn");
+        const closeModal = document.getElementById("close-modal");
+        const responseTimeEl = document.getElementById("response-time");
+        const statusCodeEl = document.getElementById("status-code");
+        const creatorEl = document.getElementById("creator");
+        const cacheBadgeContainer = document.getElementById(
+          "cache-badge-container",
+        );
+        const toast = document.getElementById("toast");
+        const toastMessage = document.getElementById("toast-message");
+
+        const DB_KEY = "shorturl_database";
+
+        function initDatabase() {
+          if (!localStorage.getItem(DB_KEY)) {
+            localStorage.setItem(DB_KEY, JSON.stringify([]));
+          }
+        }
+
+        function getDatabase() {
+          const data = localStorage.getItem(DB_KEY);
+          return data ? JSON.parse(data) : [];
+        }
+
+        function saveToDatabase(originalUrl, suffix, shortUrl, apiData) {
+          const db = getDatabase();
+          const existingIndex = db.findIndex(
+            (item) => item.originalUrl === originalUrl,
+          );
+
+          if (existingIndex !== -1) {
+            db[existingIndex] = {
+              ...db[existingIndex],
+              shortUrl: shortUrl,
+              suffix: suffix,
+              lastUsed: new Date().toISOString(),
+              usageCount: (db[existingIndex].usageCount || 1) + 1,
+              apiResponse: apiData,
+            };
+          } else {
+            db.push({
+              id: Date.now(),
+              originalUrl: originalUrl,
+              suffix: suffix,
+              shortUrl: shortUrl,
+              createdAt: new Date().toISOString(),
+              lastUsed: new Date().toISOString(),
+              usageCount: 1,
+              apiResponse: apiData,
+            });
+          }
+
+          localStorage.setItem(DB_KEY, JSON.stringify(db));
+          return db;
+        }
+
+        function findInDatabase(originalUrl, suffix = null) {
+          const db = getDatabase();
+          if (suffix) {
+            return db.find(
+              (item) =>
+                item.originalUrl === originalUrl && item.suffix === suffix,
+            );
+          } else {
+            return db.find((item) => item.originalUrl === originalUrl);
+          }
+        }
+
+        function generateRandomSuffix() {
+          const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+          let result = "";
+          for (let i = 0; i < 5; i++) {
+            result += chars.charAt(Math.floor(Math.random() * chars.length));
+          }
+          return result;
+        }
+
+        function validateSuffix(suffix) {
+          if (suffix.length < 2) {
+            return {
+              valid: false,
+              message: "Custom suffix must be at least 2 characters long",
+            };
+          }
+
+          if (!/^[a-zA-Z0-9_-]+$/.test(suffix)) {
+            return {
+              valid: false,
+              message:
+                "Suffix can only contain letters, numbers, underscores, and hyphens",
+            };
+          }
+
+          return { valid: true };
+        }
+
+        function showToast(message, type = "success") {
+          toast.className = `toast ${type}`;
+          toastMessage.textContent = message;
+          toast.style.display = "flex";
+
+          setTimeout(() => {
+            toast.style.display = "none";
+          }, 3000);
+        }
+
+        function showModal() {
+          resultModal.style.display = "flex";
+          document.body.style.overflow = "hidden";
+        }
+
+        function hideModal() {
+          resultModal.style.display = "none";
+          document.body.style.overflow = "auto";
+        }
+
+        async function generateShortUrl() {
+          let url = urlInput.value.trim();
+          let suffix = suffixInput.value.trim();
+
+          if (!url) {
+            showToast("Please enter a valid URL", "error");
+            urlInput.focus();
+            return;
+          }
+
+          try {
+            new URL(url);
+          } catch (e) {
+            showToast(
+              "Please enter a valid URL starting with http:// or https://",
+              "error",
+            );
+            urlInput.focus();
+            return;
+          }
+
+          if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            url = "https://" + url;
+          }
+
+          initDatabase();
+          const cachedData = findInDatabase(url, suffix);
+
+          if (cachedData) {
+            shortUrlEl.textContent = cachedData.shortUrl;
+            responseTimeEl.textContent = "0ms";
+            statusCodeEl.textContent = "200";
+            creatorEl.textContent = "Cache";
+
+            saveToDatabase(
+              url,
+              suffix,
+              cachedData.shortUrl,
+              cachedData.apiResponse,
+            );
+
+            cacheBadgeContainer.innerHTML = `
+              <div class="cache-badge">
+                <i class="fas fa-database"></i>
+                Loaded from Cache
+              </div>
+            `;
+
+            showModal();
+            return;
+          }
+
+          if (suffix) {
+            const validation = validateSuffix(suffix);
+            if (!validation.valid) {
+              showToast(validation.message, "error");
+              suffixInput.focus();
+              return;
+            }
+          } else {
+            suffix = generateRandomSuffix();
+            suffixInput.value = suffix;
+          }
+
+          loadingOverlay.style.display = "flex";
+          generateBtn.disabled = true;
+          generateBtn.innerHTML =
+            '<i class="fas fa-spinner fa-spin"></i> Generating...';
+
+          try {
+            const encodedUrl = encodeURIComponent(url);
+            const apiUrl = `https://api.snowping.my.id/api/tools/shorturl?url=${encodedUrl}&suffix=${suffix}`;
+
+            const startTime = Date.now();
+            const response = await fetch(apiUrl);
+            const endTime = Date.now();
+            const responseTime = endTime - startTime;
+
+            const data = await response.json();
+
+            responseTimeEl.textContent = `${responseTime}ms`;
+            statusCodeEl.textContent = data.status || 200;
+            creatorEl.textContent = "API";
+
+            let shortUrl = data.result ? data.result : `https://${suffix}`;
+            shortUrlEl.textContent = shortUrl;
+
+            saveToDatabase(url, suffix, shortUrl, data);
+
+            cacheBadgeContainer.innerHTML = "";
+            showModal();
+            showToast("Short URL generated successfully!", "success");
+          } catch (error) {
+            const fallbackShortUrl = `https://${suffix}`;
+            shortUrlEl.textContent = fallbackShortUrl;
+            responseTimeEl.textContent = "Error";
+            statusCodeEl.textContent = "500";
+            creatorEl.textContent = "System";
+
+            saveToDatabase(url, suffix, fallbackShortUrl, {
+              status: 500,
+              error: "API Error",
+            });
+
+            cacheBadgeContainer.innerHTML = "";
+            showModal();
+            showToast("API Error - Fallback URL generated", "error");
+          } finally {
+            loadingOverlay.style.display = "none";
+            generateBtn.disabled = false;
+            generateBtn.innerHTML =
+              '<i class="fas fa-bolt"></i> Generate Short URL';
+          }
+        }
+
+        function copyToClipboard() {
+          const shortUrl = shortUrlEl.textContent;
+
+          navigator.clipboard
+            .writeText(shortUrl)
+            .then(() => {
+              const originalText = copyBtn.innerHTML;
+              copyBtn.innerHTML = '<i class="fas fa-check"></i> Copied!';
+
+              showToast("URL copied to clipboard!", "success");
+
+              setTimeout(() => {
+                copyBtn.innerHTML = originalText;
+              }, 2000);
+            })
+            .catch(() => {
+              showToast("Failed to copy to clipboard", "error");
+            });
+        }
+
+        function resetForm() {
+          urlInput.value = "";
+          suffixInput.value = "";
+          hideModal();
+          urlInput.focus();
+        }
+
+        generateBtn.addEventListener("click", generateShortUrl);
+        copyBtn.addEventListener("click", copyToClipboard);
+        newBtn.addEventListener("click", resetForm);
+        closeModal.addEventListener("click", hideModal);
+
+        resultModal.addEventListener("click", function (e) {
+          if (e.target === resultModal) {
+            hideModal();
+          }
+        });
+
+        urlInput.addEventListener("keypress", function (e) {
+          if (e.key === "Enter") generateShortUrl();
+        });
+
+        suffixInput.addEventListener("keypress", function (e) {
+          if (e.key === "Enter") generateShortUrl();
+        });
+
+        urlInput.value = "https://";
+        suffixInput.placeholder = "e.g., " + generateRandomSuffix();
+
+        initDatabase();
+      });
+    </script>
+  </body>
+</html>
